@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ticket – Diag-Sol</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="nav" id="nav"></div>
+  <div class="container">
+    <p><a href="tickets.html" id="back">← Retour aux tickets</a></p>
+    <div id="msg"></div>
+    <div id="content"><p class="empty">Chargement…</p></div>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script>
+    const me = requireStaff();
+    renderNav('tickets');
+    const id = new URLSearchParams(location.search).get('id');
+    let T = null, techs = [], cats = [], editing = false;
+
+    // Retour à la liste avec les mêmes filtres si on vient d'elle
+    if (document.referrer.includes('tickets.html')) $('back').onclick = e => { e.preventDefault(); history.back(); };
+
+    async function load(silent = false) {
+      try {
+        T = await api('/tickets/detail.php?id=' + encodeURIComponent(id));
+        if (silent && editing) return;       // on ne perturbe pas une modification en cours
+        render();
+      } catch (err) {
+        if (err.status === 404) { $('content').innerHTML = '<p class="empty">Ce ticket n\'existe plus (supprimé ?).</p>'; return; }
+        showMsg('msg', err.message);
+      }
+    }
+
+    function render() {
+      const t = T, p = t.permissions;
+      const techOptions = ['<option value="">— Non assigné —</option>']
+        .concat(techs.map(x => `<option value="${x.id}" ${x.id === t.technicien_id ? 'selected' : ''}>${escapeHtml(x.nom)}</option>`)).join('');
+      $('content').innerHTML = `
+      <div class="grid2">
+        <div>
+          <div class="card">
+            ${editing ? editForm() : `
+            <div class="row spaced"><h1>#${t.id} — ${escapeHtml(t.titre)}</h1>
+              <div class="row">
+                ${p.modifier ? '<button class="btn secondary small" id="edit">✏ Modifier</button>' : ''}
+                ${p.supprimer ? '<button class="btn danger small" id="del">🗑 Supprimer</button>' : ''}
+              </div></div>
+            <p class="meta">${escapeHtml(t.categorie)} · signalé par <b>${escapeHtml(t.auteur)}</b> le ${fmtDate(t.created_at)}</p>
+            <p>${badgeStatut(t.statut)} ${badgePriorite(t.priorite)}
+               ${t.date_limite ? ` · Échéance : ${badgeEcheance(t)}` : ''}</p>
+            <p style="white-space:pre-wrap">${escapeHtml(t.description)}</p>`}
+            <h3>Photos (${t.photos.length})</h3>
+            <div class="gallery">${t.photos.map(ph => `
+              <figure><img src="${escapeHtml(ph.url)}" alt="Photo du ticket" data-zoom="${escapeHtml(ph.url)}">
+              ${p.ajouter_photo ? `<button type="button" title="Supprimer cette photo" data-delphoto="${ph.id}">✕</button>` : ''}</figure>`).join('') || '<span class="meta">Aucune photo.</span>'}
+            </div>
+            ${p.ajouter_photo && t.photos.length < 5 ? `<input type="file" id="newphotos" accept="image/jpeg,image/png,image/webp" multiple>
+              <p class="tag">JPG, PNG ou WEBP · 5 Mo · 5 photos max au total</p>` : ''}
+          </div>
+
+          <div class="card">
+            <h3>Commentaires (${t.commentaires.length})</h3>
+            <div id="comments">${t.commentaires.map(c => `
+              <div class="comment ${c.role_auteur !== 'employe' ? 'tech' : ''}">
+                <small><b>${escapeHtml(c.auteur)}</b> (${escapeHtml(ROLE_LABEL[c.role_auteur] || c.role_auteur)}) · ${fmtDate(c.created_at)}</small><br>
+                <span style="white-space:pre-wrap">${escapeHtml(c.contenu)}</span></div>`).join('') || '<p class="meta">Aucun commentaire.</p>'}</div>
+            <label for="newcomment">Ajouter un commentaire</label>
+            <textarea id="newcomment" maxlength="2000" placeholder="Votre message…"></textarea>
+            <button class="btn" id="send" style="margin-top:10px">Envoyer</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="card">
+            <h3>Traitement</h3>
+            <label for="statut">Statut</label>
+            <select id="statut">${['ouvert', 'en_cours', 'resolu', 'ferme'].map(s => `<option value="${s}" ${s === t.statut ? 'selected' : ''}>${STATUT_LABEL[s]}</option>`).join('')}</select>
+            <label for="tech">Technicien assigné</label>
+            <select id="tech">${techOptions}</select>
+            <div class="row" style="margin-top:10px">
+              <button class="btn secondary small" id="mine" ${t.technicien_id === me.id ? 'disabled' : ''}>M'assigner ce ticket</button>
+            </div>
+            ${t.resolu_at ? `<p class="meta">Résolu le ${fmtDate(t.resolu_at)}</p>` : ''}
+          </div>
+          <div class="card">
+            <h3>Historique</h3>
+            <ul class="timeline">${t.historique.slice().reverse().map(h => `
+              <li><b>${ACTION_LABEL[h.type_action] || h.type_action}</b> ${historyText(h)}
+                <small>${escapeHtml(h.auteur || 'Utilisateur supprimé')} · ${fmtDate(h.created_at)}</small></li>`).join('')}</ul>
+          </div>
+        </div>
+      </div>`;
+      bind();
+    }
+
+    function historyText(h) {
+      const a = escapeHtml(h.ancienne_valeur), n = escapeHtml(h.nouvelle_valeur);
+      const lab = v => STATUT_LABEL[v] || v;
+      if (h.type_action === 'statut') return `${escapeHtml(lab(h.ancienne_valeur))} → ${escapeHtml(lab(h.nouvelle_valeur))}`;
+      if (h.type_action === 'assignation') return n ? `${a ? a + ' → ' : '→ '}${n}` : `désassigné${a ? ' (' + a + ')' : ''}`;
+      if (h.type_action === 'creation') return `« ${n} »`;
+      if (a && n) return `${a} → ${n}`;
+      return a || n;
+    }
+
+    function editForm() {
+      const t = T;
+      return `<h1>Modifier le ticket #${t.id}</h1>
+        <form id="editform">
+          <label for="e_titre">Titre</label><input id="e_titre" value="${escapeHtml(t.titre)}" maxlength="150" required>
+          <label for="e_desc">Description</label><textarea id="e_desc" required>${escapeHtml(t.description)}</textarea>
+          <label for="e_cat">Catégorie</label>
+          <select id="e_cat">${cats.map(c => `<option value="${c.id}" ${c.id === t.categorie_id ? 'selected' : ''}>${escapeHtml(c.nom)}</option>`).join('')}</select>
+          <label for="e_prio">Priorité</label>
+          <select id="e_prio">${['basse', 'normale', 'haute'].map(p => `<option value="${p}" ${p === t.priorite ? 'selected' : ''}>${PRIORITE_LABEL[p]}</option>`).join('')}</select>
+          <label for="e_date">Date limite (facultative)</label><input id="e_date" type="date" value="${t.date_limite || ''}">
+          <div class="row" style="margin-top:14px"><button class="btn">Enregistrer</button>
+            <button class="btn secondary" type="button" id="cancel">Annuler</button></div>
+        </form>`;
+    }
+
+    async function act(fn, ok) {
+      try { showMsg('msg', ''); await fn(); if (ok) toast(ok); await load(); }
+      catch (err) { showMsg('msg', errText(err)); await load(); }
+    }
+
+    function bind() {
+      $('edit')?.addEventListener('click', () => { editing = true; render(); });
+      $('cancel')?.addEventListener('click', () => { editing = false; render(); });
+      $('editform')?.addEventListener('submit', e => {
+        e.preventDefault();
+        act(async () => {
+          await api('/tickets/update.php', { method: 'POST', body: { id: +id, titre: $('e_titre').value, description: $('e_desc').value,
+            categorie_id: +$('e_cat').value, priorite: $('e_prio').value, date_limite: $('e_date').value } });
+          editing = false;
+        }, 'Ticket modifié');
+      });
+      $('del')?.addEventListener('click', async () => {
+        if (!confirm('Supprimer définitivement ce ticket, ses photos et ses commentaires ?')) return;
+        try { await api('/tickets/delete.php', { method: 'POST', body: { id: +id } }); location.href = 'tickets.html'; }
+        catch (err) { showMsg('msg', errText(err)); }
+      });
+      $('statut').onchange = e => act(() => api('/tickets/update_status.php', { method: 'POST', body: { id: +id, statut: e.target.value } }), 'Statut mis à jour');
+      $('tech').onchange = e => act(() => api('/tickets/assign.php', { method: 'POST', body: { id: +id, technicien_id: e.target.value || null } }), 'Assignation mise à jour');
+      $('mine').onclick = () => act(() => api('/tickets/assign.php', { method: 'POST', body: { id: +id, technicien_id: me.id } }), 'Ticket assigné à vous');
+      $('send').onclick = () => {
+        const v = $('newcomment').value.trim();
+        if (!v) return;
+        act(() => api('/comments/create.php', { method: 'POST', body: { ticket_id: +id, contenu: v } }), 'Commentaire ajouté');
+      };
+      document.querySelectorAll('[data-zoom]').forEach(i => i.onclick = () => openLightbox(i.dataset.zoom));
+      document.querySelectorAll('[data-delphoto]').forEach(b => b.onclick = () => {
+        if (confirm('Supprimer cette photo ?')) act(() => api('/tickets/delete_photo.php', { method: 'POST', body: { id: +id, photo_id: +b.dataset.delphoto } }), 'Photo supprimée');
+      });
+      $('newphotos')?.addEventListener('change', e => {
+        if (!e.target.files.length) return;
+        const fd = new FormData(); fd.append('id', id);
+        [...e.target.files].forEach(f => fd.append('photos[]', f));
+        act(() => api('/tickets/add_photos.php', { method: 'POST', body: fd }), 'Photo(s) ajoutée(s)');
+      });
+    }
+
+    (async () => {
+      [techs, cats] = await Promise.all([api('/users/technicians.php'), api('/categories/list.php')]);
+      await load();
+      // Auto-actualisation : nouveaux commentaires/changements, sans toucher à ce que vous tapez
+      autoRefresh(async () => {
+        if (editing) return;
+        const draft = $('newcomment')?.value || '';
+        await load(true);
+        if ($('newcomment') && draft) $('newcomment').value = draft;
+      }, 10000);
+    })();
+  </script>
+</body>
+</html>

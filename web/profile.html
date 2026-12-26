@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mon profil – Diag-Sol</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="nav" id="nav"></div>
+  <div class="container" style="max-width:820px">
+    <h1>Mon profil</h1>
+    <p class="sub">Vos informations, votre mot de passe et vos appareils connectés.</p>
+    <div id="msg"></div>
+
+    <div class="card"><h3>Informations</h3>
+      <form id="profileForm">
+        <label for="nom">Nom</label><input id="nom" required>
+        <label for="email">Email</label><input id="email" type="email" required>
+        <p class="meta">Rôle : <b id="role"></b></p>
+        <button class="btn">Enregistrer</button>
+      </form></div>
+
+    <div class="card"><h3>Changer le mot de passe</h3>
+      <form id="passForm">
+        <label for="old">Mot de passe actuel</label><input id="old" type="password" autocomplete="current-password" required>
+        <label for="new1">Nouveau mot de passe (8 caractères minimum)</label><input id="new1" type="password" autocomplete="new-password" minlength="8" required>
+        <label for="new2">Confirmer le nouveau mot de passe</label><input id="new2" type="password" autocomplete="new-password" required>
+        <p class="tag">Vos autres appareils seront déconnectés.</p>
+        <button class="btn">Changer le mot de passe</button>
+      </form></div>
+
+    <div class="card"><h3>Appareils connectés</h3>
+      <div id="sessions"></div>
+      <button class="btn danger small" id="logoutAll" style="margin-top:10px">Me déconnecter partout</button></div>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script>
+    let u = requireStaff();
+    renderNav('profile');
+
+    async function loadMe() {
+      const m = await api('/auth/me.php');
+      $('nom').value = m.nom; $('email').value = m.email; $('role').textContent = ROLE_LABEL[m.role] || m.role;
+    }
+    async function loadSessions() {
+      const s = await api('/auth/sessions.php');
+      $('sessions').innerHTML = `<table><thead><tr><th>Appareil</th><th>Connecté le</th><th>Dernière activité</th></tr></thead><tbody>` +
+        s.map(x => `<tr><td>${escapeHtml(x.appareil)} ${x.courante ? '<span class="badge s-resolu">cet appareil</span>' : ''}</td><td>${fmtDate(x.created_at)}</td><td>${fmtDate(x.derniere_activite)}</td></tr>`).join('') + '</tbody></table>';
+    }
+
+    $('profileForm').onsubmit = async e => {
+      e.preventDefault();
+      try {
+        const d = await api('/auth/update_profile.php', { method: 'POST', body: { nom: $('nom').value, email: $('email').value } });
+        saveSession(localStorage.getItem('token'), d); u = d; renderNav('profile'); showMsg('msg', 'Profil enregistré.', 'ok');
+      } catch (err) { showMsg('msg', errText(err)); }
+    };
+    $('passForm').onsubmit = async e => {
+      e.preventDefault();
+      if ($('new1').value !== $('new2').value) return showMsg('msg', 'La confirmation ne correspond pas au nouveau mot de passe.');
+      try {
+        await api('/auth/change_password.php', { method: 'POST', body: { ancien: $('old').value, nouveau: $('new1').value } });
+        $('passForm').reset(); showMsg('msg', 'Mot de passe modifié. Les autres appareils ont été déconnectés.', 'ok'); loadSessions();
+      } catch (err) { showMsg('msg', errText(err)); }
+    };
+    $('logoutAll').onclick = async () => {
+      if (!confirm('Déconnecter tous vos appareils (y compris celui-ci) ?')) return;
+      try { await api('/auth/logout.php', { method: 'POST', body: { tous: true }, noRedirect: true }); } catch (e) {}
+      clearSession(); location.href = 'index.html';
+    };
+    loadMe().catch(e => showMsg('msg', e.message)); loadSessions().catch(e => showMsg('msg', e.message));
+  </script>
+</body>
+</html>

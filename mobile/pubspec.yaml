@@ -1,0 +1,23 @@
+name: diag_sol
+description: Diag-Sol - application mobile employé de signalement de pannes
+publish_to: 'none'
+version: 3.0.0+3
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.0                # appels à l'API PHP
+  image_picker: ^1.0.7        # prendre / choisir une photo
+  shared_preferences: ^2.2.2  # mémoriser le jeton de connexion + cache hors ligne
+  path_provider: ^2.1.2       # dossier privé pour garder les photos en attente d'envoi
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tickets – Diag-Sol</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="nav" id="nav"></div>
+  <div class="container">
+    <div class="row spaced">
+      <div><h1>Tickets de pannes</h1>
+      <p class="sub">Recherchez, filtrez, assignez et traitez les pannes signalées. <span class="live" id="live">actualisation auto</span></p></div>
+      <div class="row">
+        <button class="btn secondary" id="export" type="button">⬇ Exporter en CSV</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <form class="filters2" id="filters" onsubmit="return false">
+        <div><label for="q">Recherche</label><input id="q" placeholder="Titre, description ou n° (#12)…"></div>
+        <div><label for="statut">Statut</label>
+          <select id="statut"><option value="">Tous</option><option value="ouvert,en_cours">À traiter (ouvert + en cours)</option>
+            <option value="ouvert">Ouvert</option><option value="en_cours">En cours</option>
+            <option value="resolu">Résolu</option><option value="ferme">Fermé</option></select></div>
+        <div><label for="categorie">Catégorie</label>
+          <select id="categorie"><option value="">Toutes</option></select></div>
+        <div><label for="priorite">Priorité</label>
+          <select id="priorite"><option value="">Toutes</option>
+            <option value="haute">Haute</option><option value="normale">Normale</option>
+            <option value="basse">Basse</option></select></div>
+        <div><label for="technicien">Technicien</label>
+          <select id="technicien"><option value="">Tous</option><option value="me">Mes tickets</option>
+            <option value="none">Non assignés</option></select></div>
+      </form>
+      <div class="toolbar">
+        <label class="check"><input type="checkbox" id="retard"> ⚠ En retard seulement</label>
+        <span class="grow"></span>
+        <button class="btn secondary small" type="button" id="reset">Réinitialiser</button>
+      </div>
+    </div>
+
+    <div id="msg"></div>
+    <div class="table-card">
+    <table>
+      <thead><tr>
+        <th>Photo</th>
+        <th class="sortable" data-sort="created_at"># / Date</th>
+        <th class="sortable" data-sort="titre">Titre</th>
+        <th class="sortable" data-sort="categorie">Catégorie</th>
+        <th>Auteur</th>
+        <th class="sortable" data-sort="priorite">Priorité</th>
+        <th class="sortable" data-sort="statut">Statut</th>
+        <th class="sortable" data-sort="date_limite">Échéance</th>
+        <th>Technicien</th>
+        <th>💬</th></tr></thead>
+      <tbody id="rows"><tr><td colspan="10" class="empty">Chargement…</td></tr></tbody>
+    </table>
+    </div>
+    <div class="pager" id="pager"></div>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script>
+    const me = requireStaff();
+    renderNav('tickets');
+
+    // État : filtres + tri + page (conservé dans l'adresse pour survivre à un rechargement)
+    const state = { sort: 'created_at', order: 'desc', page: 1, per_page: 20 };
+    const FIELDS = ['q', 'statut', 'categorie', 'priorite', 'technicien'];
+
+    function params() {
+      const p = new URLSearchParams();
+      if ($('q').value.trim()) p.set('q', $('q').value.trim());
+      if ($('statut').value) p.set('statut', $('statut').value);
+      if ($('categorie').value) p.set('categorie_id', $('categorie').value);
+      if ($('priorite').value) p.set('priorite', $('priorite').value);
+      if ($('technicien').value) p.set('technicien_id', $('technicien').value);
+      if ($('retard').checked) p.set('en_retard', '1');
+      p.set('sort', state.sort); p.set('order', state.order);
+      return p;
+    }
+    function saveUrl() {
+      const p = params(); p.set('page', state.page); p.set('per_page', state.per_page);
+      history.replaceState(null, '', '?' + p.toString());
+    }
+    function restoreUrl() {
+      const p = new URLSearchParams(location.search);
+      $('q').value = p.get('q') || ''; $('statut').value = p.get('statut') || '';
+      $('priorite').value = p.get('priorite') || ''; $('retard').checked = p.get('en_retard') === '1';
+      state.sort = p.get('sort') || 'created_at'; state.order = p.get('order') || 'desc';
+      state.page = parseInt(p.get('page') || '1', 10) || 1; state.per_page = parseInt(p.get('per_page') || '20', 10) || 20;
+      return p;
+    }
+
+    async function loadFilters(p) {
+      const [cats, techs] = await Promise.all([api('/categories/list.php'), api('/users/technicians.php')]);
+      $('categorie').innerHTML += cats.map(c => `<option value="${c.id}">${escapeHtml(c.nom)}</option>`).join('');
+      $('technicien').innerHTML += techs.filter(t => t.id !== me.id).map(t => `<option value="${t.id}">${escapeHtml(t.nom)}</option>`).join('');
+      $('categorie').value = p.get('categorie_id') || '';
+      $('technicien').value = p.get('technicien_id') || '';
+    }
+
+    function renderHead() {
+      document.querySelectorAll('th.sortable').forEach(th => {
+        const on = th.dataset.sort === state.sort;
+        th.querySelector('.arrow')?.remove();
+        if (on) th.insertAdjacentHTML('beforeend', ` <span class="arrow">${state.order === 'asc' ? '▲' : '▼'}</span>`);
+      });
+    }
+
+    async function load(silent = false) {
+      const p = params(); p.set('page', state.page); p.set('per_page', state.per_page);
+      try {
+        const { data: tickets, meta } = await api('/tickets/list.php?' + p.toString(), { meta: true });
+        if (state.page > meta.total_pages) { state.page = meta.total_pages; return load(); }
+        showMsg('msg', '');
+        renderRows(tickets);
+        renderPager(meta);
+        renderHead();
+        $('live').textContent = `${meta.total} ticket(s) · mis à jour ${new Date().toLocaleTimeString('fr-FR')}`;
+        if (!silent) saveUrl();
+      } catch (err) { showMsg('msg', err.message); }
+    }
+
+    function renderRows(tickets) {
+      $('rows').innerHTML = tickets.length ? tickets.map(t => `
+        <tr class="${t.en_retard ? 'late' : 'prio-' + t.priorite}">
+          <td>${t.photo_url ? `<img class="thumb" src="${escapeHtml(t.photo_url)}" alt="">` : '<span class="nophoto"></span>'}
+              ${t.nb_photos > 1 ? `<div class="tag">+${t.nb_photos - 1} photo(s)</div>` : ''}</td>
+          <td><b>#${t.id}</b><div class="tag">${fmtDate(t.created_at)}</div></td>
+          <td><a href="ticket.html?id=${t.id}"><b>${escapeHtml(t.titre)}</b></a></td>
+          <td>${escapeHtml(t.categorie)}</td>
+          <td>${escapeHtml(t.auteur)}</td>
+          <td>${badgePriorite(t.priorite)}</td>
+          <td>${badgeStatut(t.statut)}</td>
+          <td>${badgeEcheance(t)}</td>
+          <td>${t.technicien ? escapeHtml(t.technicien)
+                : (['ouvert', 'en_cours'].includes(t.statut) ? `<button class="btn small secondary" data-take="${t.id}">Prendre</button>` : '<span class="meta">—</span>')}</td>
+          <td>${t.nb_commentaires}${t.non_lus ? ` <span class="unread" title="Commentaires non lus">${t.non_lus}</span>` : ''}</td>
+        </tr>`).join('')
+        : '<tr><td colspan="10" class="empty">Aucun ticket ne correspond.</td></tr>';
+    }
+
+    function renderPager(m) {
+      $('pager').innerHTML = `
+        <button class="btn secondary small" id="prev" ${m.page <= 1 ? 'disabled' : ''}>← Précédent</button>
+        <span>Page ${m.page} / ${m.total_pages}</span>
+        <button class="btn secondary small" id="next" ${m.page >= m.total_pages ? 'disabled' : ''}>Suivant →</button>
+        <select id="perpage" aria-label="Tickets par page">${[10, 20, 50, 100].map(n => `<option value="${n}" ${n === m.per_page ? 'selected' : ''}>${n} / page</option>`).join('')}</select>`;
+      $('prev').onclick = () => { state.page--; load(); };
+      $('next').onclick = () => { state.page++; load(); };
+      $('perpage').onchange = e => { state.per_page = +e.target.value; state.page = 1; load(); };
+    }
+
+    // Tri par clic sur l'en-tête
+    document.querySelectorAll('th.sortable').forEach(th => th.onclick = () => {
+      if (state.sort === th.dataset.sort) state.order = state.order === 'asc' ? 'desc' : 'asc';
+      else { state.sort = th.dataset.sort; state.order = 'asc'; }
+      state.page = 1; load();
+    });
+
+    // « Prendre » : le technicien s'assigne le ticket
+    $('rows').addEventListener('click', async e => {
+      const id = e.target.dataset?.take;
+      if (!id) return;
+      e.target.disabled = true;
+      try {
+        await api('/tickets/assign.php', { method: 'POST', body: { id: +id, technicien_id: me.id } });
+        toast(`Ticket #${id} assigné à vous`); load();
+      } catch (err) { showMsg('msg', err.message); }
+    });
+
+    const refetch = () => { state.page = 1; load(); };
+    $('q').addEventListener('input', debounce(refetch, 300));
+    [...FIELDS.slice(1), 'retard'].forEach(id => $(id).addEventListener('change', refetch));
+    $('reset').onclick = () => { $('filters').reset(); $('retard').checked = false; state.sort = 'created_at'; state.order = 'desc'; refetch(); };
+
+    $('export').onclick = async () => {
+      try { await downloadFile('/tickets/export.php?' + params().toString(), 'tickets.csv'); toast('Export téléchargé'); }
+      catch (err) { showMsg('msg', err.message); }
+    };
+
+    (async () => { const p = restoreUrl(); await loadFilters(p); await load(); autoRefresh(() => load(true), 15000); })();
+  </script>
+</body>
+</html>

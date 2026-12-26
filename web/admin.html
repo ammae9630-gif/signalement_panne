@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Administration – Diag-Sol</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="nav" id="nav"></div>
+  <div class="container">
+    <h1>Administration</h1>
+    <p class="sub">Gérez les catégories de pannes et les comptes utilisateurs.</p>
+    <div class="tabs wide"><button class="on" id="tabCat" type="button">Catégories</button><button id="tabUsers" type="button">Utilisateurs</button></div>
+    <div id="msg"></div>
+
+    <section id="catPane">
+      <div class="card">
+        <h3>Ajouter une catégorie</h3>
+        <form class="inline-form" id="catForm">
+          <div><label for="c_nom">Nom</label><input id="c_nom" maxlength="80" required></div>
+          <div><label for="c_desc">Description (facultative)</label><input id="c_desc" maxlength="255"></div>
+          <button class="btn">Ajouter</button>
+        </form>
+      </div>
+      <div class="card table-card"><table><thead><tr><th>Nom</th><th>Description</th><th>Tickets</th><th></th></tr></thead>
+        <tbody id="catRows"></tbody></table></div>
+    </section>
+
+    <section id="userPane" hidden>
+      <div class="card">
+        <h3>Créer un compte</h3>
+        <form class="inline-form" id="userForm" style="grid-template-columns:1fr 1fr 1fr 1fr auto">
+          <div><label for="u_nom">Nom</label><input id="u_nom" required></div>
+          <div><label for="u_email">Email</label><input id="u_email" type="email" required></div>
+          <div><label for="u_pass">Mot de passe (8 car. min.)</label><input id="u_pass" type="text" minlength="8" required autocomplete="off"></div>
+          <div><label for="u_role">Rôle</label><select id="u_role"><option value="employe">Employé</option><option value="technicien">Technicien</option><option value="admin">Administrateur</option></select></div>
+          <button class="btn">Créer</button>
+        </form>
+      </div>
+      <div class="card table-card"><table><thead><tr><th>Nom</th><th>Email</th><th>Rôle</th><th>Tickets</th><th>Statut</th><th>Actions</th></tr></thead>
+        <tbody id="userRows"></tbody></table></div>
+    </section>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script>
+    const me = requireStaff(true);
+    renderNav('admin');
+
+    $('tabCat').onclick = () => tab('cat'); $('tabUsers').onclick = () => tab('users');
+    function tab(w) {
+      $('tabCat').classList.toggle('on', w === 'cat'); $('tabUsers').classList.toggle('on', w === 'users');
+      $('catPane').hidden = w !== 'cat'; $('userPane').hidden = w !== 'users'; showMsg('msg', '');
+    }
+
+    // ---------- Catégories ----------
+    async function loadCats() {
+      const cats = await api('/categories/list.php');
+      $('catRows').innerHTML = cats.map(c => `<tr>
+        <td><b>${escapeHtml(c.nom)}</b></td><td>${escapeHtml(c.description || '')}</td><td>${c.nb_tickets}</td>
+        <td class="user-actions"><button class="btn secondary small" data-edit="${c.id}">Renommer</button>
+          <button class="btn danger small" data-del="${c.id}" ${c.nb_tickets ? 'title="Des tickets utilisent cette catégorie"' : ''}>Supprimer</button></td></tr>`).join('');
+      $('catRows').onclick = async e => {
+        const edit = e.target.dataset.edit, del = e.target.dataset.del;
+        const c = cats.find(x => x.id == (edit || del));
+        if (!c) return;
+        try {
+          if (edit) {
+            const nom = prompt('Nouveau nom de la catégorie :', c.nom); if (nom === null) return;
+            const description = prompt('Description (facultative) :', c.description || ''); if (description === null) return;
+            await api('/categories/update.php', { method: 'POST', body: { id: c.id, nom, description } }); toast('Catégorie modifiée');
+          } else {
+            if (!confirm(`Supprimer la catégorie « ${c.nom} » ?`)) return;
+            await api('/categories/delete.php', { method: 'POST', body: { id: c.id } }); toast('Catégorie supprimée');
+          }
+          showMsg('msg', ''); loadCats();
+        } catch (err) { showMsg('msg', errText(err)); }
+      };
+    }
+    $('catForm').onsubmit = async e => {
+      e.preventDefault();
+      try { await api('/categories/create.php', { method: 'POST', body: { nom: $('c_nom').value, description: $('c_desc').value } });
+        $('catForm').reset(); showMsg('msg', ''); toast('Catégorie ajoutée'); loadCats(); }
+      catch (err) { showMsg('msg', errText(err)); }
+    };
+
+    // ---------- Utilisateurs ----------
+    async function loadUsers() {
+      const users = await api('/users/list.php');
+      $('userRows').innerHTML = users.map(u => `<tr class="${u.actif ? '' : 'inactive'}">
+        <td><b>${escapeHtml(u.nom)}</b>${u.id === me.id ? ' <span class="tag">(vous)</span>' : ''}</td><td>${escapeHtml(u.email)}</td>
+        <td><select data-role="${u.id}" ${u.id === me.id ? 'disabled' : ''} aria-label="Rôle de ${escapeHtml(u.nom)}">
+          ${['employe', 'technicien', 'admin'].map(r => `<option value="${r}" ${r === u.role ? 'selected' : ''}>${ROLE_LABEL[r]}</option>`).join('')}</select></td>
+        <td>${u.nb_tickets}</td><td>${u.actif ? 'Actif' : '<b>Désactivé</b>'}</td>
+        <td class="user-actions">
+          ${u.id === me.id ? '' : `<button class="btn secondary small" data-toggle="${u.id}" data-actif="${u.actif ? 1 : 0}">${u.actif ? 'Désactiver' : 'Réactiver'}</button>`}
+          <button class="btn secondary small" data-reset="${u.id}">Nouveau mot de passe</button></td></tr>`).join('');
+      $('userRows').onchange = async e => {
+        if (!e.target.dataset.role) return;
+        try { await api('/users/update.php', { method: 'POST', body: { id: +e.target.dataset.role, role: e.target.value } }); toast('Rôle modifié'); showMsg('msg', ''); }
+        catch (err) { showMsg('msg', errText(err)); }
+        loadUsers();
+      };
+      $('userRows').onclick = async e => {
+        const d = e.target.dataset;
+        try {
+          if (d.toggle) { await api('/users/update.php', { method: 'POST', body: { id: +d.toggle, actif: d.actif !== '1' } }); toast('Compte mis à jour'); }
+          else if (d.reset) {
+            const p = prompt('Nouveau mot de passe (8 caractères minimum) :'); if (!p) return;
+            await api('/users/update.php', { method: 'POST', body: { id: +d.reset, mot_de_passe: p } }); toast('Mot de passe réinitialisé (appareils déconnectés)');
+          } else return;
+          showMsg('msg', ''); loadUsers();
+        } catch (err) { showMsg('msg', errText(err)); }
+      };
+    }
+    $('userForm').onsubmit = async e => {
+      e.preventDefault();
+      try { await api('/users/create.php', { method: 'POST', body: { nom: $('u_nom').value, email: $('u_email').value, mot_de_passe: $('u_pass').value, role: $('u_role').value } });
+        $('userForm').reset(); showMsg('msg', ''); toast('Compte créé'); loadUsers(); }
+      catch (err) { showMsg('msg', errText(err)); }
+    };
+
+    loadCats().catch(e => showMsg('msg', e.message)); loadUsers().catch(e => showMsg('msg', e.message));
+  </script>
+</body>
+</html>

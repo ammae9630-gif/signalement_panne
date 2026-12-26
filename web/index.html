@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connexion – Diag-Sol</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="auth-wrap">
+    <div class="card">
+      <h1>🔧 Diag-Sol</h1>
+      <p class="sub">Espace technicien &amp; administration</p>
+
+      <div class="tabs">
+        <button id="tabLogin" class="on" type="button">Connexion</button>
+        <button id="tabRegister" type="button">Inscription</button>
+      </div>
+
+      <form id="form">
+        <div id="nameBox" hidden>
+          <label for="nom">Nom complet</label>
+          <input id="nom" autocomplete="name">
+        </div>
+        <label for="email">Email</label>
+        <input id="email" type="email" autocomplete="email" required>
+        <label for="pass">Mot de passe</label>
+        <input id="pass" type="password" autocomplete="current-password" required minlength="1">
+        <div id="codeBox" hidden>
+          <label for="code">Code technicien</label>
+          <input id="code" placeholder="Fourni par l'administrateur">
+        </div>
+
+        <div id="msg"></div>
+        <button class="btn" id="submit" style="width:100%;margin-top:14px">Se connecter</button>
+      </form>
+      <p class="hint">Démo technicien : <b>tech@demo.com</b> / <b>Tech1234!</b><br>
+        Démo admin : <b>admin@demo.com</b> / <b>Admin1234!</b><br>
+        Les employés utilisent l'application mobile.</p>
+    </div>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script>
+    let mode = 'login';
+
+    function setMode(m) {
+      mode = m;
+      $('tabLogin').classList.toggle('on', m === 'login');
+      $('tabRegister').classList.toggle('on', m === 'register');
+      $('nameBox').hidden = $('codeBox').hidden = (m === 'login');
+      $('submit').textContent = m === 'login' ? 'Se connecter' : "Créer mon compte technicien";
+      $('msg').innerHTML = '';
+    }
+    $('tabLogin').onclick = () => setMode('login');
+    $('tabRegister').onclick = () => setMode('register');
+
+    $('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      $('submit').disabled = true;
+      $('msg').innerHTML = '';
+      try {
+        const body = { email: $('email').value, mot_de_passe: $('pass').value };
+        if (mode === 'register') {
+          Object.assign(body, { nom: $('nom').value, role: 'technicien', code_technicien: $('code').value });
+        }
+        body.appareil = 'Web (' + (navigator.platform || 'navigateur') + ')';
+        const data = await api(mode === 'login' ? '/auth/login.php' : '/auth/register.php',
+                               { method: 'POST', body });
+        if (data.user.role === 'employe') {
+          // On annule la session qui vient d'être créée côté serveur
+          saveSession(data.token, data.user);
+          await api('/auth/logout.php', { method: 'POST', body: {}, noRedirect: true }).catch(() => {});
+          clearSession();
+          throw new Error("Ce site est réservé aux techniciens et administrateurs. Utilisez l'application mobile.");
+        }
+        saveSession(data.token, data.user);
+        location.href = 'tickets.html';
+      } catch (err) {
+        $('msg').innerHTML = `<div class="alert error">${escapeHtml(err.message)}</div>`;
+      } finally {
+        $('submit').disabled = false;
+      }
+    });
+
+    if (getUser() && localStorage.getItem('token')) location.href = 'tickets.html';
+  </script>
+</body>
+</html>

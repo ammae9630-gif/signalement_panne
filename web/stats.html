@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Statistiques – Diag-Sol</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="nav" id="nav"></div>
+  <div class="container">
+    <h1>Statistiques</h1>
+    <p class="sub">Vue d'ensemble des pannes. <span class="live" id="live"></span></p>
+    <div id="msg"></div>
+    <div class="kpis kpis6" id="kpis"></div>
+    <div class="charts">
+      <div class="card chart"><h3>Répartition par statut</h3><div id="c_statut"></div></div>
+      <div class="card chart"><h3>Répartition par priorité</h3><div id="c_prio"></div></div>
+      <div class="card chart" style="grid-column:1/-1"><h3>Évolution sur 6 mois</h3><div id="c_mois"></div></div>
+      <div class="card chart"><h3>Pannes par catégorie</h3><div id="c_cat"></div></div>
+      <div class="card chart"><h3>Charge des techniciens</h3><div id="c_tech"></div></div>
+    </div>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script>
+    requireStaff();
+    renderNav('stats');
+
+    // Couleurs : les mêmes que les badges de statut, pour que tout soit cohérent
+    const COL = { ouvert: '#d64545', en_cours: '#e0a03c', resolu: '#2a9d8f', ferme: '#8b98ad',
+                  haute: '#d64545', normale: '#e0a03c', basse: '#6aa84f', blue: '#3b5b86' };
+
+    // ---- Petits générateurs de graphiques en SVG pur (aucune bibliothèque) ----
+    function donut(items) {                      // items : [{label, value, color}]
+      const total = items.reduce((s, i) => s + i.value, 0);
+      if (!total) return '<p class="empty">Aucune donnée.</p>';
+      const R = 60, C = 2 * Math.PI * R;
+      let offset = 0;
+      const arcs = items.filter(i => i.value > 0).map(i => {
+        const len = i.value / total * C;
+        const s = `<circle cx="80" cy="80" r="${R}" fill="none" stroke="${i.color}" stroke-width="26"
+          stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-offset}" transform="rotate(-90 80 80)"><title>${escapeHtml(i.label)} : ${i.value}</title></circle>`;
+        offset += len; return s;
+      }).join('');
+      return `<div class="donut-wrap"><svg viewBox="0 0 160 160" role="img" aria-label="Graphique en anneau">${arcs}
+        <text x="80" y="78" text-anchor="middle" font-size="26" font-weight="700">${total}</text>
+        <text x="80" y="98" text-anchor="middle" font-size="12" class="muted">tickets</text></svg>
+        <ul class="donut-legend">${items.map(i => `<li><i style="background:${i.color}"></i>${escapeHtml(i.label)} : <b>${i.value}</b> (${Math.round(i.value / total * 100)} %)</li>`).join('')}</ul></div>`;
+    }
+
+    function hbars(items, color) {               // barres horizontales : [{label, value}]
+      const max = Math.max(1, ...items.map(i => i.value));
+      if (!items.length) return '<p class="empty">Aucune donnée.</p>';
+      return items.map(i => `<div class="bar-row"><span>${escapeHtml(i.label)}</span>
+        <div class="bar"><i style="width:${i.value / max * 100}%;background:${color}"></i></div><b>${i.value}</b></div>`).join('');
+    }
+
+    function stackedBars(items) {                // charge techniciens : en cours + terminés
+      if (!items.length) return '<p class="empty">Aucune donnée.</p>';
+      const max = Math.max(1, ...items.map(i => i.en_cours + i.termines));
+      return items.map(i => `<div class="bar-row"><span>${escapeHtml(i.nom)}</span>
+        <div class="bar"><i style="width:${i.en_cours / max * 100}%;background:${COL.en_cours}" title="À traiter : ${i.en_cours}"></i><i style="width:${i.termines / max * 100}%;background:${COL.resolu}" title="Terminés : ${i.termines}"></i></div>
+        <b>${i.en_cours + i.termines}</b></div>`).join('') +
+        `<div class="legend"><span><i style="background:${COL.en_cours}"></i>À traiter</span><span><i style="background:${COL.resolu}"></i>Terminés</span></div>`;
+    }
+
+    function monthly(rows) {                     // barres groupées : créés vs résolus
+      const W = 640, H = 220, L = 34, B = 28, T = 10;
+      const max = Math.max(1, ...rows.flatMap(r => [r.crees, r.resolus]));
+      const step = Math.max(1, Math.ceil(max / 4)), top = Math.ceil(max / step) * step;
+      const bw = (W - L) / rows.length;
+      const y = v => T + (H - T - B) * (1 - v / top);
+      let g = '';
+      for (let v = 0; v <= top; v += step) g += `<line x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="currentColor" opacity=".12"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end" font-size="11" class="muted">${v}</text>`;
+      rows.forEach((r, i) => {
+        const x = L + i * bw, w = bw * 0.3;
+        const [yy, mm] = r.mois.split('-');
+        const label = new Date(+yy, +mm - 1, 1).toLocaleDateString('fr-FR', { month: 'short' });
+        g += `<rect x="${x + bw * 0.15}" y="${y(r.crees)}" width="${w}" height="${y(0) - y(r.crees)}" rx="3" fill="${COL.blue}"><title>${label} : ${r.crees} créé(s)</title></rect>
+              <rect x="${x + bw * 0.15 + w + 4}" y="${y(r.resolus)}" width="${w}" height="${y(0) - y(r.resolus)}" rx="3" fill="${COL.resolu}"><title>${label} : ${r.resolus} résolu(s)</title></rect>
+              <text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle" font-size="12" class="muted">${label}</text>`;
+      });
+      return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Tickets créés et résolus par mois">${g}</svg>
+        <div class="legend"><span><i style="background:${COL.blue}"></i>Créés</span><span><i style="background:${COL.resolu}"></i>Résolus</span></div>`;
+    }
+
+    async function load() {
+      try {
+        const s = await api('/stats/overview.php');
+        showMsg('msg', '');
+        const kpi = (v, l, cls = '') => `<div class="kpi ${cls}"><b>${v}</b><span>${l}</span></div>`;
+        $('kpis').innerHTML =
+          kpi(s.total, 'Tickets au total') + kpi(s.par_statut.ouvert + s.par_statut.en_cours, 'À traiter') +
+          kpi(s.en_retard, 'En retard', s.en_retard ? 'warn' : '') + kpi(s.non_assignes, 'Non assignés') +
+          kpi(s.mes_tickets, 'Mes tickets') + kpi(s.temps_moyen_resolution_h === null ? '—' : s.temps_moyen_resolution_h + ' h', 'Temps moyen de résolution');
+        $('c_statut').innerHTML = donut(Object.keys(STATUT_LABEL).map(k => ({ label: STATUT_LABEL[k], value: s.par_statut[k], color: COL[k] })));
+        $('c_prio').innerHTML = donut(['haute', 'normale', 'basse'].map(k => ({ label: PRIORITE_LABEL[k], value: s.par_priorite[k], color: COL[k] })));
+        $('c_mois').innerHTML = monthly(s.par_mois);
+        $('c_cat').innerHTML = hbars(s.par_categorie.map(c => ({ label: c.nom, value: c.total })), COL.blue);
+        $('c_tech').innerHTML = stackedBars(s.par_technicien);
+        $('live').textContent = 'mis à jour ' + new Date().toLocaleTimeString('fr-FR');
+      } catch (err) { showMsg('msg', err.message); }
+    }
+    load();
+    autoRefresh(load, 30000);
+  </script>
+</body>
+</html>
